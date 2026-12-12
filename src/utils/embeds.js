@@ -1,116 +1,139 @@
 const { EmbedBuilder } = require('discord.js');
 const { EMBED_COLORS, STATUS_EMOJI } = require('./constants');
-const { formatDeadline, relativeTime, formatAuthors, formatStatus } = require('./formatters');
+const { formatDeadline, formatAuthors, formatStatus, truncate, joinLinesWithin } = require('./formatters');
+
+function statusLabel(status) {
+  return `${STATUS_EMOJI[status]} ${formatStatus(status)}`;
+}
+
+function deadlineLines(conference) {
+  const lines = [
+    `Abstract: ${formatDeadline(conference.abstract_deadline)}`,
+    `Paper: ${formatDeadline(conference.paper_deadline)}`,
+  ];
+  if (conference.notification_date != null) {
+    lines.push(`Decisions: ${formatDeadline(conference.notification_date)}`);
+  }
+  return lines;
+}
 
 function conferenceEmbed(conference) {
   const embed = new EmbedBuilder()
-    .setTitle(conference.name)
+    .setTitle(truncate(conference.name, 256))
     .setColor(EMBED_COLORS.conference)
     .addFields(
-      {
-        name: 'Abstract Deadline',
-        value: `${formatDeadline(conference.abstract_deadline)} (${relativeTime(conference.abstract_deadline)})`,
-        inline: true,
-      },
-      {
-        name: 'Paper Deadline',
-        value: `${formatDeadline(conference.paper_deadline)} (${relativeTime(conference.paper_deadline)})`,
-        inline: true,
-      },
+      { name: 'Abstract Deadline', value: formatDeadline(conference.abstract_deadline) },
+      { name: 'Paper Deadline', value: formatDeadline(conference.paper_deadline) },
     );
 
-  if (conference.notification_date) {
-    embed.addFields({
-      name: 'Notification Date',
-      value: formatDeadline(conference.notification_date),
-      inline: true,
-    });
+  if (conference.notification_date != null) {
+    embed.addFields({ name: 'Notification Date', value: formatDeadline(conference.notification_date) });
   }
 
-  embed.addFields({ name: 'URL', value: conference.url });
+  embed.addFields({ name: 'URL', value: truncate(conference.url, 1024) });
+
+  if (conference.updated_by) {
+    embed.addFields({
+      name: 'Last Changed',
+      value: `<@${conference.updated_by}> <t:${conference.updated_at}:R>`,
+    });
+  }
 
   return embed;
 }
 
-function paperEmbed(paper, conference, authors) {
-  return new EmbedBuilder()
-    .setTitle(paper.title)
+/** A paper with its authors and every conference it is submitted to. */
+function paperEmbed(paper, submissions, authors, heading = null) {
+  const submissionLines = submissions.map(s => `${s.conference_name} — ${statusLabel(s.status)}`);
+  const embed = new EmbedBuilder()
+    .setTitle(truncate(paper.title, 256))
     .setColor(EMBED_COLORS.paper)
     .addFields(
-      { name: 'Conference', value: conference.name, inline: true },
-      { name: 'Status', value: `${STATUS_EMOJI.in_prep} ${formatStatus('in_prep')}`, inline: true },
-      { name: 'Authors', value: formatAuthors(authors) },
+      { name: submissions.length === 1 ? 'Conference' : 'Conferences', value: joinLinesWithin(submissionLines, 1024) || '*None*' },
+      { name: 'Authors', value: formatAuthors(authors) || '*None*' },
     );
+  if (heading) embed.setAuthor({ name: heading });
+  return embed;
 }
 
 function statusUpdateEmbed(paper, conferenceName, oldStatus, newStatus) {
   const embed = new EmbedBuilder()
-    .setTitle(paper.title)
+    .setTitle(truncate(paper.title, 256))
     .setColor(EMBED_COLORS.status)
     .addFields(
       { name: 'Conference', value: conferenceName, inline: true },
-      {
-        name: 'Status Change',
-        value: `${STATUS_EMOJI[oldStatus]} ${formatStatus(oldStatus)} \u2192 ${STATUS_EMOJI[newStatus]} ${formatStatus(newStatus)}`,
-      },
+      { name: 'Status Change', value: `${statusLabel(oldStatus)} → ${statusLabel(newStatus)}` },
     );
 
-  if (newStatus === 'paper_submitted') {
+  if (newStatus === 'paper_submitted' || newStatus === 'accepted' || newStatus === 'camera_ready') {
     const motivationService = require('../services/motivationService');
     const quote = motivationService.getRandomQuote();
     if (quote) {
-      embed.setFooter({ text: `Congratulations! ${motivationService.formatQuoteFooter(quote)}` });
+      embed.setFooter({
+        text: truncate(`Congratulations! ${motivationService.formatQuoteFooter(quote)}`, 2048),
+      });
     }
   }
 
   return embed;
 }
 
+function paperLine(sub) {
+  return `"${sub.paper_title}" [${statusLabel(sub.status)}] — ${formatAuthors(sub.authors)}`;
+}
+
+/** One conference in the /conferences list: deadlines, then its papers. */
 function conferenceOverviewField(conference, submissions) {
-  const abstractStr = `${formatDeadline(conference.abstract_deadline)} (${relativeTime(conference.abstract_deadline)})`;
-  const paperStr = `${formatDeadline(conference.paper_deadline)} (${relativeTime(conference.paper_deadline)})`;
-  const name = `${conference.name} \u2014 Abstract: ${abstractStr} | Paper: ${paperStr}`;
-
-  if (submissions.length === 0) {
-    return { name, value: '*No papers submitted*' };
-  }
-
-  const lines = submissions.map((sub, i) => {
-    const prefix = i === submissions.length - 1 ? '\u2514' : '\u251C';
-    const statusStr = `${STATUS_EMOJI[sub.status]} ${formatStatus(sub.status)}`;
-    const authors = formatAuthors(sub.authors);
-    return `${prefix} "${sub.paper_title}" [${statusStr}] \u2014 ${authors}`;
-  });
-
-  return { name, value: lines.join('\n') };
+  const header = deadlineLines(conference).join('\n');
+  const papers = submissions.length === 0
+    ? ['*No papers yet*']
+    : submissions.map(sub => `- ${paperLine(sub)}`);
+  const body = joinLinesWithin(
+    papers,
+    1024 - header.length - 1,
+    n => `…and ${n} more (see \`/conferences conference:\`)`,
+  );
+  return { name: conference.name, value: `${header}\n${body}` };
 }
 
 function studentPaperField(sub) {
-  const statusStr = `${STATUS_EMOJI[sub.status]} ${formatStatus(sub.status)}`;
-  const abstractStr = `${formatDeadline(sub.abstract_deadline)} (${relativeTime(sub.abstract_deadline)})`;
-  const paperStr = `${formatDeadline(sub.paper_deadline)} (${relativeTime(sub.paper_deadline)})`;
   return {
-    name: `"${sub.paper_title}" \u2014 ${sub.conference_name}`,
-    value: `Status: ${statusStr}\nAbstract: ${abstractStr}\nPaper: ${paperStr}`,
+    name: `"${sub.paper_title}" — ${sub.conference_name}`,
+    value: [
+      `Status: ${statusLabel(sub.status)}`,
+      `Abstract: ${formatDeadline(sub.abstract_deadline)}`,
+      `Paper: ${formatDeadline(sub.paper_deadline)}`,
+    ].join('\n'),
   };
 }
 
+/** One conference in /deadlines: its deadlines and how far along its papers are. */
 function deadlineField(conf) {
-  const abstractStr = `${formatDeadline(conf.abstract_deadline)} (${relativeTime(conf.abstract_deadline)})`;
-  const paperStr = `${formatDeadline(conf.paper_deadline)} (${relativeTime(conf.paper_deadline)})`;
-  const inPrepCount = conf.in_prep_count || 0;
-  const paperNote = inPrepCount > 0
-    ? `${inPrepCount} paper${inPrepCount !== 1 ? 's' : ''} still in prep`
-    : 'All papers submitted';
+  let paperNote;
+  if (conf.paper_count === 0) {
+    paperNote = 'No papers yet';
+  } else {
+    const waiting = [];
+    if (conf.in_prep_count > 0) waiting.push(`${conf.in_prep_count} in prep`);
+    if (conf.abstract_submitted_count > 0) {
+      waiting.push(`${conf.abstract_submitted_count} with only the abstract submitted`);
+    }
+    const total = `${conf.paper_count} paper${conf.paper_count !== 1 ? 's' : ''}`;
+    paperNote = waiting.length > 0
+      ? `${total}: ${waiting.join(', ')}`
+      : `${total}: all submitted`;
+  }
   return {
     name: conf.name,
-    value: `Abstract: ${abstractStr}\nPaper: ${paperStr}\n${paperNote}`,
+    value: `${deadlineLines(conf).join('\n')}\n${paperNote}`,
   };
 }
 
 module.exports = {
+  statusLabel,
   conferenceEmbed,
   paperEmbed,
+  paperLine,
   statusUpdateEmbed,
   conferenceOverviewField,
   studentPaperField,

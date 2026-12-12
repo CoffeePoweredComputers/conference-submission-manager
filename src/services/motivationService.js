@@ -14,8 +14,12 @@ const motivationService = {
     return db.prepare('SELECT * FROM motivational_quotes WHERE id = ?').get(result.lastInsertRowid);
   },
 
+  getQuote(id) {
+    return db.prepare('SELECT * FROM motivational_quotes WHERE id = ?').get(id);
+  },
+
   removeQuote(id) {
-    const quote = db.prepare('SELECT * FROM motivational_quotes WHERE id = ?').get(id);
+    const quote = this.getQuote(id);
     if (!quote) return null;
     db.prepare('DELETE FROM motivational_quotes WHERE id = ?').run(id);
     return quote;
