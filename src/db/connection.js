@@ -1,8 +1,7 @@
 const Database = require('better-sqlite3');
-const path = require('path');
+const config = require('../config');
 
-const dbPath = path.join(__dirname, '..', '..', 'conference-manager.db');
-const db = new Database(dbPath);
+const db = new Database(config.dbPath);
 
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');

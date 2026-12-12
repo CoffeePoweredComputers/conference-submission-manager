@@ -19,13 +19,33 @@ function migrate() {
     db.prepare('SELECT name FROM _migrations').all().map(r => r.name)
   );
 
-  for (const file of files) {
-    if (applied.has(file)) continue;
+  const pending = files.filter(f => !applied.has(f));
+  if (pending.length === 0) return;
 
+  // Each migration runs in its own transaction together with its
+  // _migrations row, so a failing migration leaves no partial schema behind.
+  const applyMigration = db.transaction((file) => {
     const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
     db.exec(sql);
     db.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
-    console.log(`Applied migration: ${file}`);
+  });
+
+  // Migrations that rebuild tables (create new, copy, drop, rename) need
+  // foreign key enforcement off, and the pragma cannot change inside a
+  // transaction, so it is toggled around the whole run.
+  db.pragma('foreign_keys = OFF');
+  try {
+    for (const file of pending) {
+      applyMigration(file);
+      console.log(`Applied migration: ${file}`);
+    }
+
+    const violations = db.pragma('foreign_key_check');
+    if (violations.length > 0) {
+      throw new Error(`Foreign key violations after migrating: ${JSON.stringify(violations)}`);
+    }
+  } finally {
+    db.pragma('foreign_keys = ON');
   }
 }
 
