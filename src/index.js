@@ -1,4 +1,4 @@
-const { Client, Collection, GatewayIntentBits } = require('discord.js');
+const { Client, Collection, Events, GatewayIntentBits } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -35,8 +35,18 @@ for (const file of eventFiles) {
 }
 
 // Start cron after ready
-client.once('ready', () => {
+client.once(Events.ClientReady, () => {
   startCron(client);
+});
+
+// Global error handlers
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled promise rejection:', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+  process.exit(1);
 });
 
 // Login

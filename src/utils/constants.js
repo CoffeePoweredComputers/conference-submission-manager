@@ -23,6 +23,7 @@ const EMBED_COLORS = {
   success: Colors.Green,
   warning: Colors.Yellow,
   error: Colors.Red,
+  motivation: Colors.Gold,
 };
 
 const REMINDER_THRESHOLDS = [7, 3, 1];

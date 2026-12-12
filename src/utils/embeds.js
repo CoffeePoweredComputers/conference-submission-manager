@@ -44,7 +44,7 @@ function paperEmbed(paper, conference, authors) {
 }
 
 function statusUpdateEmbed(paper, conferenceName, oldStatus, newStatus) {
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setTitle(paper.title)
     .setColor(EMBED_COLORS.status)
     .addFields(
@@ -54,6 +54,16 @@ function statusUpdateEmbed(paper, conferenceName, oldStatus, newStatus) {
         value: `${STATUS_EMOJI[oldStatus]} ${formatStatus(oldStatus)} \u2192 ${STATUS_EMOJI[newStatus]} ${formatStatus(newStatus)}`,
       },
     );
+
+  if (newStatus === 'paper_submitted') {
+    const motivationService = require('../services/motivationService');
+    const quote = motivationService.getRandomQuote();
+    if (quote) {
+      embed.setFooter({ text: `Congratulations! ${motivationService.formatQuoteFooter(quote)}` });
+    }
+  }
+
+  return embed;
 }
 
 function conferenceOverviewField(conference, submissions) {
