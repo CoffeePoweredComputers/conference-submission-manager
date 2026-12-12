@@ -1,8 +1,20 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const motivationService = require('../services/motivationService');
-const { EMBED_COLORS } = require('../utils/constants');
+const { EMBED_COLORS, LIMITS } = require('../utils/constants');
+const { truncate } = require('../utils/formatters');
+const { buildDescriptionPages, sendPaginated } = require('../utils/pagination');
+const { requireManageServer } = require('../utils/permissions');
+const { confirmAction } = require('../utils/confirm');
+const { replyError } = require('../utils/replies');
+
+function quoteLine(quote) {
+  return `"${quote.text}"${quote.attribution ? ` — ${quote.attribution}` : ''}`;
+}
 
 module.exports = {
+  // No setDefaultMemberPermissions here: Discord applies it to the whole
+  // command, which would hide random/add/list from everyone else. `remove`
+  // checks for Manage Server in its handler instead.
   data: new SlashCommandBuilder()
     .setName('motivate')
     .setDescription('Get a motivational quote for your writing journey')
@@ -13,14 +25,17 @@ module.exports = {
       sub.setName('add')
         .setDescription('Add a custom quote to the pool')
         .addStringOption(opt =>
-          opt.setName('text').setDescription('The quote text').setRequired(true))
+          opt.setName('text').setDescription('The quote text').setRequired(true)
+            .setMaxLength(LIMITS.quoteText))
         .addStringOption(opt =>
-          opt.setName('attribution').setDescription('Who said it (optional)')))
+          opt.setName('attribution').setDescription('Who said it (optional)')
+            .setMaxLength(LIMITS.quoteAttribution)))
     .addSubcommand(sub =>
       sub.setName('remove')
-        .setDescription('Remove a quote by ID')
+        .setDescription('Remove a quote by ID (Manage Server)')
         .addIntegerOption(opt =>
-          opt.setName('id').setDescription('Quote ID to remove').setRequired(true)))
+          opt.setName('id').setDescription('Quote ID, from /motivate list').setRequired(true)
+            .setMinValue(1)))
     .addSubcommand(sub =>
       sub.setName('list')
         .setDescription('List all quotes with their IDs')),
@@ -28,32 +43,25 @@ module.exports = {
   async execute(interaction) {
     const sub = interaction.options.getSubcommand();
 
-    if (sub === 'random') {
-      return this.random(interaction);
-    }
-    if (sub === 'add') {
-      return this.add(interaction);
-    }
-    if (sub === 'remove') {
-      return this.remove(interaction);
-    }
-    if (sub === 'list') {
-      return this.list(interaction);
-    }
+    if (sub === 'random') return this.random(interaction);
+    if (sub === 'add') return this.add(interaction);
+    if (sub === 'remove') return this.remove(interaction);
+    if (sub === 'list') return this.list(interaction);
   },
 
   async random(interaction) {
     const quote = motivationService.getRandomQuote();
     if (!quote) {
-      return interaction.reply({ content: 'No quotes found. Add some with `/motivate add`!', ephemeral: true });
+      return replyError(interaction, 'No quotes found. Add some with `/motivate add`!');
     }
-    const embed = motivationService.buildMotivationEmbed(quote);
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [motivationService.buildMotivationEmbed(quote)] });
   },
 
   async add(interaction) {
-    const text = interaction.options.getString('text');
-    const attribution = interaction.options.getString('attribution');
+    const text = interaction.options.getString('text').trim();
+    const attribution = interaction.options.getString('attribution')?.trim();
+    if (!text) return replyError(interaction, 'The quote text cannot be blank.');
+
     const quote = motivationService.addQuote(text, attribution);
     const embed = new EmbedBuilder()
       .setTitle('Quote Added')
@@ -64,36 +72,38 @@ module.exports = {
   },
 
   async remove(interaction) {
+    if (!await requireManageServer(interaction, 'remove quotes')) return;
+
     const id = interaction.options.getInteger('id');
-    const quote = motivationService.removeQuote(id);
+    const quote = motivationService.getQuote(id);
     if (!quote) {
-      return interaction.reply({ content: `No quote found with ID ${id}.`, ephemeral: true });
+      return replyError(interaction, `No quote found with ID ${id}. See \`/motivate list\` for the IDs.`);
     }
-    return interaction.reply({ content: `Removed quote #${id}: "${quote.text}"` });
+
+    const button = await confirmAction(interaction, {
+      prompt: `Remove quote #${id}? This cannot be undone.\n> ${truncate(quoteLine(quote), 1500)}`,
+      confirmLabel: 'Remove quote',
+    });
+    if (!button) return;
+
+    if (!motivationService.removeQuote(id)) {
+      return button.update({ content: `Quote #${id} was already removed.`, components: [] });
+    }
+    return button.update({ content: `Removed quote #${id}.`, components: [] });
   },
 
   async list(interaction) {
     const quotes = motivationService.listQuotes();
     if (quotes.length === 0) {
-      return interaction.reply({ content: 'No quotes in the database.', ephemeral: true });
+      return replyError(interaction, 'No quotes yet. Add some with `/motivate add`!');
     }
 
-    const pages = [];
-    const perPage = 10;
-    for (let i = 0; i < quotes.length; i += perPage) {
-      const chunk = quotes.slice(i, i + perPage);
-      const lines = chunk.map(q => {
-        const attr = q.attribution ? ` — ${q.attribution}` : '';
-        return `**${q.id}.** "${q.text}"${attr}`;
-      });
-      const embed = new EmbedBuilder()
-        .setTitle('Motivational Quotes')
-        .setDescription(lines.join('\n\n'))
-        .setColor(EMBED_COLORS.motivation)
-        .setFooter({ text: `Page ${Math.floor(i / perPage) + 1}/${Math.ceil(quotes.length / perPage)} | ${quotes.length} quotes total` });
-      pages.push(embed);
-    }
+    const baseEmbed = new EmbedBuilder()
+      .setTitle('Motivational Quotes')
+      .setColor(EMBED_COLORS.motivation);
+    const blocks = quotes.map(q => `**${q.id}.** ${quoteLine(q)}`);
+    const pages = buildDescriptionPages(baseEmbed, blocks, { footerNote: `${quotes.length} quotes total` });
 
-    return interaction.reply({ embeds: [pages[0]] });
+    return sendPaginated(interaction, pages, { ephemeral: true });
   },
 };
