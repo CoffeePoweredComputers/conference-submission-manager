@@ -9,7 +9,11 @@ const { startCron } = require('./scheduler/cron');
 migrate();
 
 // Create client
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// Nothing pings unless a message opts in (reminders name their authors).
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds],
+  allowedMentions: { parse: [] },
+});
 
 // Load commands
 client.commands = new Collection();
@@ -40,6 +44,14 @@ client.once(Events.ClientReady, () => {
 });
 
 // Global error handlers
+client.on(Events.Error, (err) => {
+  console.error('Discord client error:', err);
+});
+
+client.on(Events.ShardError, (err, shardId) => {
+  console.error(`Websocket error on shard ${shardId}:`, err);
+});
+
 process.on('unhandledRejection', (err) => {
   console.error('Unhandled promise rejection:', err);
 });

@@ -1,4 +1,4 @@
-const { Events } = require('discord.js');
+const { Events, MessageFlags } = require('discord.js');
 
 module.exports = {
   name: Events.InteractionCreate,
@@ -27,11 +27,21 @@ module.exports = {
       await command.execute(interaction);
     } catch (error) {
       console.error(`Error executing ${interaction.commandName}:`, error);
-      const reply = { content: 'There was an error executing this command.', ephemeral: true };
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(reply);
-      } else {
-        await interaction.reply(reply);
+
+      // Telling the user can fail too (the interaction may have expired or
+      // been the thing that failed), and must not turn into a second error.
+      try {
+        const reply = {
+          content: 'Something went wrong running this command. Nothing further was changed; please try again.',
+          flags: MessageFlags.Ephemeral,
+        };
+        if (interaction.replied || interaction.deferred) {
+          await interaction.followUp(reply);
+        } else {
+          await interaction.reply(reply);
+        }
+      } catch (replyError) {
+        console.error(`Could not report the error for ${interaction.commandName}:`, replyError.message);
       }
     }
   },
